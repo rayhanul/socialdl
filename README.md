@@ -16,7 +16,7 @@ The **native** backend is built in and needs nothing else. It downloads direct i
 
 ```sh
 # Install Rust from https://rustup.rs, then:
-cargo install --git https://github.com/<your-user>/socialdl
+cargo install --git https://github.com/rayhanul/socialdl
 
 # Recommended, for full platform coverage:
 pipx install yt-dlp gallery-dl
