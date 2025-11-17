@@ -49,6 +49,27 @@ socialdl https://youtu.be/abc -- -f "bv*[height<=720]+ba"   # pass extra args to
 | `-n, --dry-run` | Show commands without downloading |
 | `-- <ARGS>` | Pass the remaining arguments to yt-dlp / gallery-dl |
 
+## Instagram posts with multiple photos
+
+Install gallery-dl to download **every** photo and video in an Instagram post, at full resolution:
+
+```sh
+pip install gallery-dl            # or: pipx install gallery-dl
+socialdl https://www.instagram.com/p/XXXXXXX/
+```
+
+Files are saved under `downloads/instagram/<username>/`.
+
+Without gallery-dl, socialdl uses its built-in downloader, which saves only the post's cover image (the first photo).
+
+**Login wall:** Instagram often blocks logged-out downloads, even for public posts. If that happens, pass your browser's login session through to gallery-dl:
+
+```sh
+socialdl https://www.instagram.com/p/XXXXXXX/ -- --cookies-from-browser firefox   # or chrome
+```
+
+This uses your own account's session. Keep the volume reasonable, because Instagram rate-limits or flags accounts that download a lot.
+
 ## Development
 
 ```sh
