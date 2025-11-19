@@ -1,6 +1,8 @@
 mod backend;
 mod native;
 mod platform;
+mod serve;
+mod viral;
 
 use std::fs;
 use std::path::PathBuf;
@@ -58,6 +60,120 @@ struct Cli {
 enum Cmd {
     /// Check which backends are installed.
     Doctor,
+    /// Find the most-viewed posts for a search or feed and download them.
+    ///
+    /// SOURCE is `yt:<search terms>` (YouTube, sorted by views) or a channel,
+    /// playlist, hashtag or TikTok profile URL that yt-dlp can list.
+    Viral(ViralArgs),
+    /// Show downloaded viral posts on a local web page.
+    Serve(ServeArgs),
+}
+
+#[derive(clap::Args, Debug)]
+struct ViralArgs {
+    /// `yt:<search terms>` or a listing URL, e.g. https://www.youtube.com/@channel/shorts
+    source: String,
+
+    /// Only posts uploaded within this period (YouTube searches).
+    #[arg(short, long, value_enum, default_value_t = viral::Period::Week)]
+    period: viral::Period,
+
+    /// How many top posts to download.
+    #[arg(short, long, default_value_t = 10)]
+    limit: usize,
+
+    /// How many posts to look at before picking the top ones.
+    #[arg(long, default_value_t = 50)]
+    scan: usize,
+
+    /// Skip posts with fewer views than this.
+    #[arg(long, default_value_t = 0)]
+    min_views: u64,
+
+    /// Skip videos longer than this many seconds (0 = no limit).
+    #[arg(long, default_value_t = 600)]
+    max_duration: u64,
+
+    /// Directory to save files into (posts go in <DIR>/viral).
+    #[arg(short, long, default_value = "downloads")]
+    output: PathBuf,
+
+    /// Start the gallery web page when done.
+    #[arg(long)]
+    serve: bool,
+
+    /// Port for --serve.
+    #[arg(long, default_value_t = 8080)]
+    port: u16,
+
+    /// Print what would be run without downloading.
+    #[arg(short = 'n', long)]
+    dry_run: bool,
+
+    /// Extra arguments passed through to yt-dlp (after `--`).
+    #[arg(last = true)]
+    extra: Vec<String>,
+}
+
+#[derive(clap::Args, Debug)]
+struct ServeArgs {
+    /// Directory that `socialdl viral` saved into.
+    #[arg(short, long, default_value = "downloads")]
+    output: PathBuf,
+
+    /// Port to listen on (127.0.0.1 only).
+    #[arg(long, default_value_t = 8080)]
+    port: u16,
+
+    /// Open the page in your browser.
+    #[arg(long)]
+    open: bool,
+}
+
+fn viral_opts(a: &ViralArgs) -> viral::ViralOpts {
+    viral::ViralOpts {
+        source: a.source.clone(),
+        period: a.period,
+        limit: a.limit.max(1),
+        scan: a.scan,
+        min_views: a.min_views,
+        max_duration: a.max_duration,
+        dry_run: a.dry_run,
+        extra_args: a.extra.clone(),
+    }
+}
+
+fn run_viral(a: &ViralArgs) -> ExitCode {
+    let opts = viral_opts(a);
+    let log = |line: &str| println!("{line}");
+    if let Err(e) = viral::run(&opts, &a.output, &log) {
+        eprintln!("error: {e:#}");
+        if !a.serve {
+            return ExitCode::FAILURE;
+        }
+    }
+    if a.serve {
+        return run_serve(
+            a.output.clone(),
+            a.port,
+            true,
+            viral::ViralOpts {
+                dry_run: false,
+                ..opts
+            },
+        );
+    }
+    ExitCode::SUCCESS
+}
+
+fn run_serve(output: PathBuf, port: u16, open: bool, defaults: viral::ViralOpts) -> ExitCode {
+    match serve::serve(output, port, open, defaults) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn doctor() {
@@ -86,6 +202,19 @@ fn doctor() {
             "(optional: merging video+audio, --audio-only)"
         }
     );
+    let js = ["deno", "node"].into_iter().find(|p| {
+        std::process::Command::new(p)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    });
+    match js {
+        Some(p) => println!("  ✓ {p} (JavaScript runtime for YouTube in yt-dlp)"),
+        None => println!(
+            "  ✗ deno not found — YouTube downloads need it: pipx inject yt-dlp deno, \
+             or see https://github.com/yt-dlp/yt-dlp/wiki/EJS"
+        ),
+    }
     println!("  ✓ native downloader (built in)");
 }
 
@@ -115,9 +244,26 @@ fn collect_urls(cli: &Cli) -> Result<Vec<Url>> {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    if let Some(Cmd::Doctor) = cli.command {
-        doctor();
-        return ExitCode::SUCCESS;
+    match &cli.command {
+        Some(Cmd::Doctor) => {
+            doctor();
+            return ExitCode::SUCCESS;
+        }
+        Some(Cmd::Viral(a)) => return run_viral(a),
+        Some(Cmd::Serve(a)) => {
+            let defaults = viral::ViralOpts {
+                source: String::new(),
+                period: viral::Period::Week,
+                limit: 8,
+                scan: 50,
+                min_views: 0,
+                max_duration: 600,
+                dry_run: false,
+                extra_args: vec![],
+            };
+            return run_serve(a.output.clone(), a.port, a.open, defaults);
+        }
+        None => {}
     }
 
     let urls = match collect_urls(&cli) {

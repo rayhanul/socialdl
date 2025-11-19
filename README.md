@@ -70,6 +70,39 @@ socialdl https://www.instagram.com/p/XXXXXXX/ -- --cookies-from-browser firefox 
 
 This uses your own account's session. Keep the volume reasonable, because Instagram rate-limits or flags accounts that download a lot.
 
+## Viral posts and the local gallery
+
+`socialdl viral` finds the most-viewed posts for a search or a feed, downloads the top ones as browser-playable MP4 with thumbnails, and records them in `downloads/viral/gallery.json`. `socialdl serve` shows them on a local web page.
+
+```sh
+socialdl viral "yt:cute cats"                       # top 10 YouTube videos from this week, by views
+socialdl viral "yt:skateboarding" -p today -l 5     # periods: hour, today, week, month, year, all
+socialdl viral https://www.youtube.com/@channel/shorts -l 8   # any feed yt-dlp can list, ranked by views
+socialdl viral "yt:cooking" --serve                 # download, then open the gallery
+
+socialdl serve --open                               # gallery at http://127.0.0.1:8080
+```
+
+The gallery page can also start new fetches. Type a source, pick a period and click **Fetch top posts**.
+
+| Option | Description |
+|---|---|
+| `-p, --period` | Upload-date window for `yt:` searches (default `week`) |
+| `-l, --limit` | How many posts to download (default 10) |
+| `--scan` | How many listing entries to rank (default 50) |
+| `--min-views` | Skip posts below this view count |
+| `--max-duration` | Skip videos longer than this many seconds (default 600, `0` = no limit) |
+| `--serve`, `--port` | Start the gallery when done |
+
+Live streams are skipped, because they never finish downloading. The server listens on 127.0.0.1 only, and it rejects requests from other sites.
+
+**YouTube needs a JavaScript runtime.** Current yt-dlp versions need [deno](https://deno.com) to get YouTube video formats. Without it, you see errors like `Requested format is not available` or `HTTP Error 403`. Also keep yt-dlp up to date, because distro packages fall behind:
+
+```sh
+pipx install yt-dlp && pipx inject yt-dlp deno   # or install deno from https://deno.com
+socialdl doctor
+```
+
 ## Development
 
 ```sh
