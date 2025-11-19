@@ -83,15 +83,62 @@ socialdl viral "yt:cooking" --serve                 # download, then open the ga
 socialdl serve --open                               # gallery at http://127.0.0.1:8080
 ```
 
-The gallery page can also start new fetches. Type a source, pick a period and click **Fetch top posts**.
+The gallery page can also start new fetches. Type a source, pick a period and click **Fetch top posts**. To rank several links at once, paste them separated by spaces.
+
+### Instagram
+
+Instagram has no public trending feed, and it only lists a profile's or hashtag's posts to logged-in users. Log in to Instagram in your browser, then pass that session with `--cookies-from-browser`. Posts are ranked by likes. Requires gallery-dl.
+
+```sh
+socialdl viral ig:natgeo --cookies-from-browser firefox -p month    # a profile's posts
+socialdl viral ig:natgeo/reels --cookies-from-browser chrome        # its reels
+socialdl viral "ig:#sunset" --cookies-from-browser firefox -l 5     # a hashtag
+socialdl serve --cookies-from-browser firefox   # lets the page fetch Instagram too
+```
+
+This uses your own account. A run looks at up to `--scan` posts (default 50), but Instagram rate-limits or flags accounts that pull a lot, so keep runs small and spaced out.
+
+### Facebook
+
+Facebook offers no way to list a Page's videos or see what is trending. Instead, give `socialdl viral` the post links you want to compare. It ranks them by views, downloads the top ones and adds them to the gallery:
+
+```sh
+socialdl viral https://www.facebook.com/cnn/videos/10155529876156509/ https://fb.watch/xxxx/ -l 5
+socialdl viral -i facebook-links.txt --max-duration 0    # one link per line
+```
+
+Public videos usually work without logging in. Add `--cookies-from-browser firefox` for posts that need it. Photo posts are tried with gallery-dl when yt-dlp can't read them. The same link-ranking works for TikTok, X, Instagram post links and anything else yt-dlp supports.
+
+### Excel log of viral Facebook posts
+
+Every `viral` run appends one row per downloaded Facebook post to `downloads/viral/facebook_viral_posts.xlsx`, on the sheet **Facebook viral posts**. The file is created on first use. Each row records:
+
+Recorded at · Post title · Page / uploader · Views · Reactions / likes · Comments · Shares · Views per day · Uploaded · Duration · Caption · Post link · Local file · Found via
+
+```sh
+socialdl viral -i facebook-links.txt                       # appends to the default workbook
+socialdl viral -i facebook-links.txt --excel ~/viral.xlsx  # appends to your own workbook
+socialdl excel                                             # add posts downloaded earlier
+socialdl excel --file ~/viral.xlsx
+```
+
+- **Appending only:** existing rows, other sheets and formatting are kept. Columns are matched by header name, so you can reorder them or add your own (for example "Notes"). Missing columns are added on the right.
+- **History:** a post that shows up in a later run gets a new row, so you can see how its views grew. Sort or filter by *Post link* to follow one post.
+- **Views per day** is views divided by days since upload. It shows how fast a post spread, not only how big it got.
+- Facebook doesn't expose reactions, comments or shares to yt-dlp, so those columns are usually empty. They are filled in when a site reports them.
+- Close the file in Excel before a run. Otherwise the update is skipped with a warning, and the downloads still succeed.
+- `--no-excel` turns this off.
 
 | Option | Description |
 |---|---|
-| `-p, --period` | Upload-date window for `yt:` searches (default `week`) |
+| `-p, --period` | Upload-date window for `yt:` searches and `ig:` feeds (default `week`) |
 | `-l, --limit` | How many posts to download (default 10) |
 | `--scan` | How many listing entries to rank (default 50) |
-| `--min-views` | Skip posts below this view count |
+| `--min-views` | Skip posts below this view count (likes, for Instagram) |
+| `-i, --input-file` | Read more sources from a file |
+| `--cookies-from-browser` | Use your browser's login session (Instagram, some Facebook posts) |
 | `--max-duration` | Skip videos longer than this many seconds (default 600, `0` = no limit) |
+| `--excel <FILE>`, `--no-excel` | Workbook that Facebook posts are appended to (default `downloads/viral/facebook_viral_posts.xlsx`) |
 | `--serve`, `--port` | Start the gallery when done |
 
 Live streams are skipped, because they never finish downloading. The server listens on 127.0.0.1 only, and it rejects requests from other sites.

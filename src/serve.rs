@@ -139,8 +139,17 @@ impl App {
             Ok(f) => f,
             Err(e) => return text(400, format!("bad request: {e}"), "text/plain"),
         };
-        if let Err(e) = viral::source_url(&fr.source, fr.period) {
-            return text(400, format!("{e:#}"), "text/plain");
+        let sources = viral::split_sources(&fr.source);
+        if sources.is_empty() {
+            return text(400, "enter a search, a profile or some links", "text/plain");
+        }
+        if sources.len() > 50 {
+            return text(400, "too many links (50 at most)", "text/plain");
+        }
+        for s in &sources {
+            if let Err(e) = viral::resolve_source(s, fr.period) {
+                return text(400, format!("{e:#}"), "text/plain");
+            }
         }
 
         {
@@ -155,7 +164,7 @@ impl App {
         }
 
         let opts = ViralOpts {
-            source: fr.source,
+            sources,
             period: fr.period,
             limit: fr.limit.clamp(1, 50),
             ..self.defaults.clone()

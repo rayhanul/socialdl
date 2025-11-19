@@ -1,4 +1,5 @@
 mod backend;
+mod excel;
 mod native;
 mod platform;
 mod serve;
@@ -60,21 +61,45 @@ struct Cli {
 enum Cmd {
     /// Check which backends are installed.
     Doctor,
-    /// Find the most-viewed posts for a search or feed and download them.
+    /// Find the most-viewed posts and download them.
     ///
-    /// SOURCE is `yt:<search terms>` (YouTube, sorted by views) or a channel,
-    /// playlist, hashtag or TikTok profile URL that yt-dlp can list.
+    /// Each SOURCE is one of:
+    ///   yt:<search terms>    YouTube search, sorted by views
+    ///   ig:<user>            Instagram profile posts, ranked by likes
+    ///   ig:<user>/reels      Instagram profile reels
+    ///   ig:#<tag>            Instagram hashtag
+    ///   <URL>                a channel / playlist / profile feed, or single
+    ///                        post links (e.g. Facebook videos) to rank
+    ///
+    /// Instagram, and often Facebook, need a logged-in browser session:
+    /// add `--cookies-from-browser firefox`.
+    #[command(verbatim_doc_comment)]
     Viral(ViralArgs),
     /// Show downloaded viral posts on a local web page.
     Serve(ServeArgs),
+    /// Append the gallery's Facebook posts to an Excel file.
+    ///
+    /// `viral` already does this after every run; use this to add posts
+    /// downloaded earlier, or to start a new workbook.
+    Excel(ExcelArgs),
 }
 
 #[derive(clap::Args, Debug)]
 struct ViralArgs {
-    /// `yt:<search terms>` or a listing URL, e.g. https://www.youtube.com/@channel/shorts
-    source: String,
+    /// Sources: `yt:<terms>`, `ig:<user>`, `ig:<user>/reels`, `ig:#<tag>`, or URLs.
+    #[arg(required_unless_present = "input_file")]
+    sources: Vec<String>,
 
-    /// Only posts uploaded within this period (YouTube searches).
+    /// Read more sources from a file (one per line, `#` for comments).
+    #[arg(short = 'i', long, value_name = "FILE")]
+    input_file: Option<PathBuf>,
+
+    /// Use the login session from this browser (firefox, chrome, brave, ...).
+    /// Needed for Instagram, and for many Facebook posts.
+    #[arg(long, value_name = "BROWSER[:PROFILE]")]
+    cookies_from_browser: Option<String>,
+
+    /// Only posts uploaded within this period (`yt:` searches and Instagram feeds).
     #[arg(short, long, value_enum, default_value_t = viral::Period::Week)]
     period: viral::Period,
 
@@ -86,7 +111,7 @@ struct ViralArgs {
     #[arg(long, default_value_t = 50)]
     scan: usize,
 
-    /// Skip posts with fewer views than this.
+    /// Skip posts with fewer views than this (likes, for Instagram).
     #[arg(long, default_value_t = 0)]
     min_views: u64,
 
@@ -97,6 +122,15 @@ struct ViralArgs {
     /// Directory to save files into (posts go in <DIR>/viral).
     #[arg(short, long, default_value = "downloads")]
     output: PathBuf,
+
+    /// Excel file that viral Facebook posts are appended to
+    /// [default: <DIR>/viral/facebook_viral_posts.xlsx]
+    #[arg(long, value_name = "FILE")]
+    excel: Option<PathBuf>,
+
+    /// Don't write the Excel file.
+    #[arg(long, conflicts_with = "excel")]
+    no_excel: bool,
 
     /// Start the gallery web page when done.
     #[arg(long)]
@@ -116,6 +150,40 @@ struct ViralArgs {
 }
 
 #[derive(clap::Args, Debug)]
+struct ExcelArgs {
+    /// Directory that `socialdl viral` saved into.
+    #[arg(short, long, default_value = "downloads")]
+    output: PathBuf,
+
+    /// Excel file to append to [default: <DIR>/viral/facebook_viral_posts.xlsx]
+    #[arg(long, value_name = "FILE")]
+    file: Option<PathBuf>,
+}
+
+fn run_excel(a: &ExcelArgs) -> ExitCode {
+    let path = a
+        .file
+        .clone()
+        .unwrap_or_else(|| excel::default_path(&a.output));
+    let gallery = viral::gallery_dir(&a.output);
+    let posts = viral::load_manifest(&gallery);
+    match excel::append(&path, &posts, &gallery, viral::now() as i64) {
+        Ok(0) => {
+            eprintln!("No Facebook posts in {} yet.", gallery.display());
+            ExitCode::FAILURE
+        }
+        Ok(n) => {
+            println!("Added {n} Facebook posts to {}", path.display());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[derive(clap::Args, Debug)]
 struct ServeArgs {
     /// Directory that `socialdl viral` saved into.
     #[arg(short, long, default_value = "downloads")]
@@ -128,23 +196,59 @@ struct ServeArgs {
     /// Open the page in your browser.
     #[arg(long)]
     open: bool,
+
+    /// Login session used for fetches started from the page (firefox, chrome, ...).
+    #[arg(long, value_name = "BROWSER[:PROFILE]")]
+    cookies_from_browser: Option<String>,
 }
 
-fn viral_opts(a: &ViralArgs) -> viral::ViralOpts {
+fn read_sources(a: &ViralArgs) -> Result<Vec<String>> {
+    let mut sources = a.sources.clone();
+    if let Some(path) = &a.input_file {
+        let text =
+            fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        sources.extend(
+            text.lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                .map(String::from),
+        );
+    }
+    Ok(sources)
+}
+
+fn viral_opts(a: &ViralArgs, sources: Vec<String>) -> viral::ViralOpts {
     viral::ViralOpts {
-        source: a.source.clone(),
+        sources,
         period: a.period,
         limit: a.limit.max(1),
         scan: a.scan,
         min_views: a.min_views,
         max_duration: a.max_duration,
+        cookies_from_browser: a.cookies_from_browser.clone(),
+        excel: if a.no_excel {
+            None
+        } else {
+            Some(
+                a.excel
+                    .clone()
+                    .unwrap_or_else(|| excel::default_path(&a.output)),
+            )
+        },
         dry_run: a.dry_run,
         extra_args: a.extra.clone(),
     }
 }
 
 fn run_viral(a: &ViralArgs) -> ExitCode {
-    let opts = viral_opts(a);
+    let sources = match read_sources(a) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            return ExitCode::from(2);
+        }
+    };
+    let opts = viral_opts(a, sources);
     let log = |line: &str| println!("{line}");
     if let Err(e) = viral::run(&opts, &a.output, &log) {
         eprintln!("error: {e:#}");
@@ -250,14 +354,23 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Some(Cmd::Viral(a)) => return run_viral(a),
+        Some(Cmd::Excel(a)) => return run_excel(a),
         Some(Cmd::Serve(a)) => {
+            if let Some(b) = &a.cookies_from_browser
+                && let Err(e) = viral::validate_browser(b)
+            {
+                eprintln!("error: {e:#}");
+                return ExitCode::from(2);
+            }
             let defaults = viral::ViralOpts {
-                source: String::new(),
+                sources: vec![],
                 period: viral::Period::Week,
                 limit: 8,
                 scan: 50,
                 min_views: 0,
                 max_duration: 600,
+                cookies_from_browser: a.cookies_from_browser.clone(),
+                excel: Some(excel::default_path(&a.output)),
                 dry_run: false,
                 extra_args: vec![],
             };
