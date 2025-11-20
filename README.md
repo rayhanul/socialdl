@@ -109,11 +109,11 @@ socialdl viral -i facebook-links.txt --max-duration 0    # one link per line
 
 Public videos usually work without logging in. Add `--cookies-from-browser firefox` for posts that need it. Photo posts are tried with gallery-dl when yt-dlp can't read them. The same link-ranking works for TikTok, X, Instagram post links and anything else yt-dlp supports.
 
-### Excel log of viral Facebook posts
+### Excel log of viral posts
 
-Every `viral` run appends one row per downloaded Facebook post to `downloads/viral/facebook_viral_posts.xlsx`, on the sheet **Facebook viral posts**. The file is created on first use. Each row records:
+Every `viral` run appends one row per downloaded post to `downloads/viral/viral_posts.xlsx`. The file is created on first use. Each platform has its own sheet: **YouTube viral posts**, **Instagram viral posts**, **Facebook viral posts**, and so on for other sites. Each row records:
 
-Recorded at · Post title · Page / uploader · Views · Reactions / likes · Comments · Shares · Views per day · Uploaded · Duration · Caption · Post link · Local file · Found via
+Recorded at · Post title · Page / channel / account · Views · Reactions / likes · Comments · Shares · Views per day · Uploaded · Duration · Caption · Post link
 
 ```sh
 socialdl viral -i facebook-links.txt                       # appends to the default workbook
@@ -125,7 +125,11 @@ socialdl excel --file ~/viral.xlsx
 - **Appending only:** existing rows, other sheets and formatting are kept. Columns are matched by header name, so you can reorder them or add your own (for example "Notes"). Missing columns are added on the right.
 - **History:** a post that shows up in a later run gets a new row, so you can see how its views grew. Sort or filter by *Post link* to follow one post.
 - **Views per day** is views divided by days since upload. It shows how fast a post spread, not only how big it got.
-- Facebook doesn't expose reactions, comments or shares to yt-dlp, so those columns are usually empty. They are filled in when a site reports them.
+- What gets filled in depends on the platform:
+  - **YouTube:** views, likes, comments and upload date.
+  - **Instagram:** likes, upload date and caption.
+  - **Facebook:** views, upload date and caption. Facebook doesn't expose reactions, comments or shares to the download tools, so those columns are usually empty.
+- A workbook made before YouTube and Instagram were added (`facebook_viral_posts.xlsx`) is still used if it exists.
 - Close the file in Excel before a run. Otherwise the update is skipped with a warning, and the downloads still succeed.
 - `--no-excel` turns this off.
 
@@ -138,7 +142,7 @@ socialdl excel --file ~/viral.xlsx
 | `-i, --input-file` | Read more sources from a file |
 | `--cookies-from-browser` | Use your browser's login session (Instagram, some Facebook posts) |
 | `--max-duration` | Skip videos longer than this many seconds (default 600, `0` = no limit) |
-| `--excel <FILE>`, `--no-excel` | Workbook that Facebook posts are appended to (default `downloads/viral/facebook_viral_posts.xlsx`) |
+| `--excel <FILE>`, `--no-excel` | Workbook that posts are appended to, one sheet per platform (default `downloads/viral/viral_posts.xlsx`) |
 | `--serve`, `--port` | Start the gallery when done |
 
 Live streams are skipped, because they never finish downloading. The server listens on 127.0.0.1 only, and it rejects requests from other sites.

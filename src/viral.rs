@@ -83,7 +83,7 @@ pub struct ViralOpts {
     pub max_duration: u64,
     /// Browser to borrow login cookies from (Instagram, Facebook).
     pub cookies_from_browser: Option<String>,
-    /// Workbook that Facebook posts are appended to (None = no Excel).
+    /// Workbook that posts are appended to (None = no Excel).
     pub excel: Option<PathBuf>,
     pub dry_run: bool,
     pub extra_args: Vec<String>,
@@ -696,6 +696,8 @@ fn download_args(opts: &ViralOpts) -> Vec<String> {
         "-f",
         format,
         "--write-thumbnail",
+        // Upload date, likes and comments, which search listings leave out.
+        "--write-info-json",
         "--match-filter",
         "!is_live",
     ]
@@ -762,6 +764,57 @@ pub fn format_score(c: &Candidate) -> String {
         (None, Some(l)) => format!("{} likes", compact(l)),
         _ => "? views".into(),
     }
+}
+
+/// The `*.info.json` yt-dlp wrote somewhere under `dir`, if any.
+fn read_info_json(dir: &Path) -> Option<Value> {
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for entry in fs::read_dir(&d).ok()?.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.to_string_lossy().ends_with(".info.json") {
+                return fs::read(&p)
+                    .ok()
+                    .and_then(|b| serde_json::from_slice(&b).ok());
+            }
+        }
+    }
+    None
+}
+
+/// Fill in details from yt-dlp's full metadata. Counts are taken from it
+/// when present (they are at least as fresh as the listing's).
+fn enrich(c: &mut Candidate, info: &Value) {
+    let n = |k: &str| info.get(k).and_then(Value::as_u64);
+    let s = |k: &str| {
+        info.get(k)
+            .and_then(Value::as_str)
+            .filter(|v| !v.trim().is_empty())
+            .map(String::from)
+    };
+    c.views = n("view_count").or(c.views);
+    c.likes = n("like_count").or(c.likes);
+    c.comments = n("comment_count").or(c.comments);
+    c.shares = n("repost_count").or(c.shares);
+    c.duration = c
+        .duration
+        .or_else(|| info.get("duration").and_then(Value::as_f64));
+    c.timestamp = c
+        .timestamp
+        .or_else(|| info.get("timestamp").and_then(Value::as_i64))
+        .or_else(|| {
+            // upload_date is YYYYMMDD.
+            let d = s("upload_date")?;
+            (d.len() == 8).then(|| parse_date(&format!("{}-{}-{}", &d[..4], &d[4..6], &d[6..])))?
+        });
+    c.description = c.description.take().or_else(|| s("description"));
+    c.uploader = c
+        .uploader
+        .take()
+        .or_else(|| s("channel"))
+        .or_else(|| s("uploader"));
 }
 
 /// Download a candidate into `dir`: direct files natively, otherwise yt-dlp.
@@ -831,6 +884,12 @@ pub fn run(opts: &ViralOpts, out_dir: &Path, log: &dyn Fn(&str)) -> Result<usize
     }
 
     let total = found.len();
+    if total == 0 {
+        bail!(
+            "none of the sources returned any posts. They may be deleted or private, or the \
+             site may need you to be logged in: try --cookies-from-browser firefox (or chrome, ...)"
+        );
+    }
     let picks = rank(found, opts);
     log(&format!(
         "Found {total} posts, downloading the top {}",
@@ -846,12 +905,13 @@ pub fn run(opts: &ViralOpts, out_dir: &Path, log: &dyn Fn(&str)) -> Result<usize
     let args = download_args(opts);
     let mut saved_posts: Vec<Post> = Vec::new();
     for (i, c) in picks.iter().enumerate() {
+        let mut c = c.clone();
         log(&format!(
             "[{}/{}] {} ({})",
             i + 1,
             picks.len(),
             c.title,
-            format_score(c)
+            format_score(&c)
         ));
         let dir = gallery.join(&c.id);
         let mut media = collect_media(&dir, &gallery);
@@ -864,7 +924,7 @@ pub fn run(opts: &ViralOpts, out_dir: &Path, log: &dyn Fn(&str)) -> Result<usize
         if complete {
             log("  already downloaded");
         } else {
-            if let Err(e) = download(c, &dir, &args, opts.dry_run) {
+            if let Err(e) = download(&c, &dir, &args, opts.dry_run) {
                 log(&format!("  failed: {e:#}"));
                 continue;
             }
@@ -876,6 +936,9 @@ pub fn run(opts: &ViralOpts, out_dir: &Path, log: &dyn Fn(&str)) -> Result<usize
         if media.is_empty() {
             log("  no media files were saved");
             continue;
+        }
+        if let Some(info) = read_info_json(&dir) {
+            enrich(&mut c, &info);
         }
         let post = Post {
             id: c.id.clone(),
@@ -903,10 +966,10 @@ pub fn run(opts: &ViralOpts, out_dir: &Path, log: &dyn Fn(&str)) -> Result<usize
     if let Some(path) = &opts.excel
         && !opts.dry_run
     {
-        match crate::excel::append(path, &saved_posts, &gallery, now() as i64) {
+        match crate::excel::append(path, &saved_posts, now() as i64) {
             Ok(0) => {}
             Ok(n) => log(&format!(
-                "Added {n} Facebook post{} to {}",
+                "Added {n} post{} to {}",
                 if n == 1 { "" } else { "s" },
                 path.display()
             )),
@@ -1110,6 +1173,28 @@ mod tests {
         let (c, errors) = parse_gallery_dl(&err, "ig:natgeo", &src);
         assert!(c.is_empty());
         assert_eq!(errors, ["HTTP redirect to login page"]);
+    }
+
+    #[test]
+    fn enriches_from_info_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("youtube/chan");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(
+            sub.join("v [a].info.json"),
+            r#"{"view_count": 2500, "like_count": 300, "comment_count": 40,
+                "upload_date": "20251118", "description": "Full text", "channel": "Chan"}"#,
+        )
+        .unwrap();
+        let j = json!({"id": "a", "title": "A", "url": "https://www.youtube.com/watch?v=a", "view_count": 2000});
+        let mut c = parse_ytdlp(&j, "yt:x").remove(0);
+        enrich(&mut c, &read_info_json(dir.path()).unwrap());
+        assert_eq!(c.views, Some(2500));
+        assert_eq!(c.likes, Some(300));
+        assert_eq!(c.comments, Some(40));
+        assert_eq!(c.timestamp, parse_date("2025-11-18"));
+        assert_eq!(c.description.as_deref(), Some("Full text"));
+        assert_eq!(c.uploader.as_deref(), Some("Chan"));
     }
 
     #[test]

@@ -77,7 +77,7 @@ enum Cmd {
     Viral(ViralArgs),
     /// Show downloaded viral posts on a local web page.
     Serve(ServeArgs),
-    /// Append the gallery's Facebook posts to an Excel file.
+    /// Append the gallery's posts to an Excel file (one sheet per platform).
     ///
     /// `viral` already does this after every run; use this to add posts
     /// downloaded earlier, or to start a new workbook.
@@ -123,8 +123,8 @@ struct ViralArgs {
     #[arg(short, long, default_value = "downloads")]
     output: PathBuf,
 
-    /// Excel file that viral Facebook posts are appended to
-    /// [default: <DIR>/viral/facebook_viral_posts.xlsx]
+    /// Excel file that viral posts are appended to, one sheet per platform
+    /// [default: <DIR>/viral/viral_posts.xlsx]
     #[arg(long, value_name = "FILE")]
     excel: Option<PathBuf>,
 
@@ -155,7 +155,7 @@ struct ExcelArgs {
     #[arg(short, long, default_value = "downloads")]
     output: PathBuf,
 
-    /// Excel file to append to [default: <DIR>/viral/facebook_viral_posts.xlsx]
+    /// Excel file to append to [default: <DIR>/viral/viral_posts.xlsx]
     #[arg(long, value_name = "FILE")]
     file: Option<PathBuf>,
 }
@@ -167,13 +167,13 @@ fn run_excel(a: &ExcelArgs) -> ExitCode {
         .unwrap_or_else(|| excel::default_path(&a.output));
     let gallery = viral::gallery_dir(&a.output);
     let posts = viral::load_manifest(&gallery);
-    match excel::append(&path, &posts, &gallery, viral::now() as i64) {
+    match excel::append(&path, &posts, viral::now() as i64) {
         Ok(0) => {
-            eprintln!("No Facebook posts in {} yet.", gallery.display());
+            eprintln!("No posts in {} yet.", gallery.display());
             ExitCode::FAILURE
         }
         Ok(n) => {
-            println!("Added {n} Facebook posts to {}", path.display());
+            println!("Added {n} posts to {}", path.display());
             ExitCode::SUCCESS
         }
         Err(e) => {
