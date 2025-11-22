@@ -67,6 +67,8 @@ pub struct Options<'a> {
     pub audio_only: bool,
     pub playlist: bool,
     pub dry_run: bool,
+    pub browser: Option<&'a str>,
+    pub dates: crate::dates::DateRange,
     pub extra_args: &'a [String],
 }
 
@@ -88,11 +90,22 @@ pub fn build_command(backend: Backend, url: &Url, opts: &Options) -> Option<Comm
             if opts.audio_only {
                 cmd.args(["-x", "--audio-format", "mp3"]);
             }
+            cmd.args(opts.dates.ytdlp_args());
         }
         Backend::GalleryDl => {
             cmd.arg("-d").arg(opts.out_dir);
+            let newest_first = matches!(
+                Platform::detect(url),
+                Platform::Instagram | Platform::TikTok | Platform::Twitter
+            );
+            if let Some(f) = opts.dates.gallerydl_filter(newest_first) {
+                cmd.args(["--filter", &f]);
+            }
         }
         _ => unreachable!(),
+    }
+    if let Some(b) = opts.browser {
+        cmd.args(["--cookies-from-browser", b]);
     }
     cmd.args(opts.extra_args);
     cmd.arg(url.as_str());
@@ -117,6 +130,11 @@ fn run_external(backend: Backend, url: &Url, opts: &Options) -> Result<()> {
 pub fn run(backend: Backend, url: &Url, opts: &Options) -> Result<()> {
     match backend {
         Backend::Native => {
+            if opts.dates.is_set() {
+                bail!(
+                    "--since/--until need yt-dlp or gallery-dl (the native downloader can't see post dates)"
+                );
+            }
             if opts.dry_run {
                 println!("  [dry-run] native download of {url}");
                 return Ok(());
@@ -182,6 +200,11 @@ mod tests {
             audio_only: true,
             playlist: false,
             dry_run: true,
+            browser: Some("firefox"),
+            dates: crate::dates::DateRange {
+                since: crate::dates::parse_date("2025-03-01").ok(),
+                until: None,
+            },
             extra_args: &extra,
         };
         let url = Url::parse("https://youtu.be/abc").unwrap();
@@ -193,6 +216,8 @@ mod tests {
         assert!(args.contains(&"--no-playlist".into()));
         assert!(args.contains(&"-x".into()));
         assert!(args.contains(&"--limit-rate".into()));
+        assert!(args.contains(&"--cookies-from-browser".into()));
+        assert!(args.contains(&"20250301".into()));
         assert_eq!(args.last().unwrap(), "https://youtu.be/abc");
     }
 

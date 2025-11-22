@@ -1,86 +1,109 @@
 # socialdl
 
-A fast Rust command-line tool for downloading **public** photos and videos from social media.
+Rust CLI for downloading **public** photos and videos from social media, and for exporting post stats (views, likes, comments, shares) to Excel.
 
-`socialdl` detects which platform a link belongs to and sends it to the best extractor:
-
-| Platform | Primary backend | Fallbacks |
+| Platform | Backend | Fallbacks |
 |---|---|---|
 | YouTube, TikTok, Facebook, Vimeo | [yt-dlp](https://github.com/yt-dlp/yt-dlp) | gallery-dl → native |
-| Instagram, X/Twitter, Reddit, Pinterest, Tumblr, Imgur | [gallery-dl](https://github.com/mikf/gallery-dl) | yt-dlp → native |
-| Anything else | native | yt-dlp → gallery-dl |
-
-The **native** backend is built in and needs nothing else. It downloads direct image and video links, and pulls media from a page's Open Graph / Twitter Card tags (`og:video`, `og:image`, …).
+| Instagram, X, Reddit, Pinterest, Tumblr, Imgur | [gallery-dl](https://github.com/mikf/gallery-dl) | yt-dlp → native |
+| Other | native (direct links, Open Graph tags) | yt-dlp → gallery-dl |
 
 ## Install
 
 ```sh
-# Install Rust from https://rustup.rs, then:
 cargo install --git https://github.com/rayhanul/socialdl
-
-# Recommended, for full platform coverage:
-pipx install yt-dlp gallery-dl
-# Optional: ffmpeg, for merging video and audio and for --audio-only
-sudo apt install ffmpeg
-
-socialdl doctor   # shows which backends are available
+pipx install yt-dlp gallery-dl   # recommended; keep them updated (pipx upgrade-all)
+sudo apt install ffmpeg          # optional, for merging and --audio-only
+socialdl doctor                  # check available backends
 ```
 
-## Usage
+## Download
 
 ```sh
-socialdl https://www.instagram.com/p/XXXX/
-socialdl https://x.com/user/status/123 https://youtu.be/abc -o ~/Videos/social
-socialdl -i urls.txt                     # one URL per line, lines starting with # are comments
+socialdl <URL>... [-o DIR]
+socialdl -i urls.txt
 socialdl --audio-only https://youtu.be/abc
-socialdl --playlist https://www.youtube.com/playlist?list=...
-socialdl -b native https://example.com/photo.jpg
-socialdl -n https://tiktok.com/@u/video/1   # dry run: print what would run
-socialdl https://youtu.be/abc -- -f "bv*[height<=720]+ba"   # pass extra args to the backend
+socialdl https://www.instagram.com/<user>/reels/ --browser brave --since 2025-01-01
+socialdl https://youtu.be/abc -- -f "bv*[height<=720]+ba"   # extra backend args
 ```
 
 | Option | Description |
 |---|---|
 | `-o, --output <DIR>` | Output directory (default `downloads`) |
-| `-i, --input-file <FILE>` | Read URLs from a file |
-| `-b, --backend <auto\|yt-dlp\|gallery-dl\|native>` | Force a backend (default `auto`) |
-| `--audio-only` | Extract audio as mp3 (yt-dlp + ffmpeg) |
-| `--playlist` | Download whole playlists (yt-dlp) |
-| `-n, --dry-run` | Show commands without downloading |
-| `-- <ARGS>` | Pass the remaining arguments to yt-dlp / gallery-dl |
+| `-i, --input-file <FILE>` | Read URLs from a file (`#` = comment) |
+| `-b, --backend <auto\|yt-dlp\|gallery-dl\|native>` | Force a backend |
+| `--audio-only` | Extract audio as mp3 |
+| `--playlist` | Download whole playlists |
+| `--browser <NAME>` | Use login cookies from a browser |
+| `--since / --until <YYYY-MM-DD>` | Only posts in this date range (inclusive) |
+| `-n, --dry-run` | Print commands only |
+| `-- <ARGS>` | Pass args to yt-dlp / gallery-dl |
 
-## Instagram posts with multiple photos
+Multi-photo Instagram posts need gallery-dl to get every photo (otherwise only the cover).
 
-Install gallery-dl to download **every** photo and video in an Instagram post, at full resolution:
+## Excel report
 
-```sh
-pip install gallery-dl            # or: pipx install gallery-dl
-socialdl https://www.instagram.com/p/XXXXXXX/
-```
-
-Files are saved under `downloads/instagram/<username>/`.
-
-Without gallery-dl, socialdl uses its built-in downloader, which saves only the post's cover image (the first photo).
-
-**Login wall:** Instagram often blocks logged-out downloads, even for public posts. If that happens, pass your browser's login session through to gallery-dl:
+`socialdl report` collects post stats without downloading media.
 
 ```sh
-socialdl https://www.instagram.com/p/XXXXXXX/ -- --cookies-from-browser firefox   # or chrome
+socialdl report -s "funny cats" -l 50                     # YouTube search, by views
+socialdl report <URL>... -i urls.txt                      # posts, channels, profiles
+socialdl report https://www.tiktok.com/@user
+socialdl report https://www.instagram.com/<user>/reels/ --browser brave \
+  --since 2025-01-01 --until 2025-06-30
+socialdl report -r videos --reddit-time month             # needs Reddit API keys
+socialdl report -s "recipe" -c 5 -o recipes.xlsx          # with top 5 comments
 ```
 
-This uses your own account's session. Keep the volume reasonable, because Instagram rate-limits or flags accounts that download a lot.
+| Option | Description |
+|---|---|
+| `-s, --search <QUERY>` | YouTube search (repeatable); `--sort views\|relevance\|date` |
+| `-r, --reddit <SUB>` | Subreddit top posts; `--reddit-time hour\|day\|week\|month\|year\|all` |
+| `-l, --limit <N>` | Max posts per source (default 25) |
+| `-c, --top-comments <N>` | Fetch top N comments per post (slower) |
+| `--browser <NAME>` | Use login cookies from a browser |
+| `--since / --until <YYYY-MM-DD>` | Only posts in this date range (inclusive) |
+| `--scan <N>` | With dates: recent posts to check per source (default 100) |
+| `-o, --output <FILE>` | Output file (default `report.xlsx`) |
+
+**Workbook sheets:**
+- **Posts**: title, link, author, followers, post time, duration, views, likes, comments, shares, reactions/score, engagement rate, views per day, title features, tags, top comments.
+- **Insights**: per-platform medians, top 25% vs. the rest, posting weekday, common words/tags.
+- **Definitions**: how each metric is calculated.
+
+Blank cells mean the platform doesn't expose that metric.
+
+### What each platform provides
+
+| Platform | Login | Works with | Metrics |
+|---|---|---|---|
+| YouTube | No | videos, channels, playlists, `-s` search | views, likes, comments, followers, tags |
+| TikTok | No | videos, profiles | views, likes, comments, shares, followers |
+| Instagram | `--browser` | posts, reels, profiles (`/<user>/reels/`) | likes, comments, followers (no views/shares) |
+| X | `--browser` | posts, profiles | views, likes, replies, reposts |
+| Facebook | `--browser` | single videos/reels only | varies |
+| Reddit | API keys | `-r` subreddits, post URLs | score, upvote ratio, comments, crossposts |
+
+Instagram hashtag pages currently don't work.
+
+## Login
+
+- **Browser cookies:** log in to the site in a normal browser window (not incognito), then pass `--browser chrome` (or `firefox`, `brave`, `edge`). Your password is never needed.
+- **Reddit:** create a "script" app at <https://www.reddit.com/prefs/apps>, then:
+  ```sh
+  export REDDIT_CLIENT_ID=...  REDDIT_CLIENT_SECRET=...
+  ```
+- **Instagram limits:** use a secondary account and keep runs small (`-l 10`–`20`). New accounts get flagged quickly.
 
 ## Development
 
 ```sh
-cargo test
-cargo clippy
-cargo run -- doctor
+cargo test && cargo clippy
 ```
 
 ## Responsible use
 
-This tool is meant for content that is publicly available. Respect each platform's Terms of Service, copyright, and creators' rights. Do not use it to get around privacy settings or access controls, and do not redistribute content you do not have permission to share.
+For public content only. Respect platform terms, copyright, and creators' rights.
 
 ## License
 
